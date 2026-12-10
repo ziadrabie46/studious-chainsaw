@@ -6,7 +6,7 @@ Downloads
 Pictures
 Videos
 Music
-AppData\Roaming\Telegram Desktop
+AppData\Roaming\Telegram Desktop\tdata
 AppData\Roaming\Mozilla\Firefox
 AppData\Roaming\Blender Foundation
 AppData\Local\Google\Chrome\User Data
