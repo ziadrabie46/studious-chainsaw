@@ -18,6 +18,7 @@ jobs:
     runs-on: windows-latest
     permissions:
       actions: write   # read old backups and delete outdated ones
+      statuses: write  # show the AnyDesk ID as a commit status while running
       contents: read
     # GitHub-hosted runners stop any job after 6 hours (360 minutes).
     # Higher values are ignored, so 360 is the real maximum.
@@ -199,6 +200,14 @@ jobs:
             Write-Host "::notice title=AnyDesk ID::$id"
             "## AnyDesk ID: ``$id``" >> $env:GITHUB_STEP_SUMMARY
             Set-Content -Path "anydesk-id.txt" -Value $id
+            # Also publish the ID as a commit status, readable while the PC runs
+            try {
+              $body = @{ state = "success"; context = "AnyDesk ID (run $env:GITHUB_RUN_ID)"; description = "$id"
+                         target_url = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID" } | ConvertTo-Json
+              Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/statuses/$env:GITHUB_SHA" `
+                -Headers @{ Authorization = "Bearer ${{ github.token }}"; Accept = "application/vnd.github+json" } `
+                -Body $body -ContentType "application/json" | Out-Null
+            } catch { Write-Host "Could not publish the ID status: $($_.Exception.Message)" }
           } else {
             Write-Host "Could not read the AnyDesk ID."
             exit 1
