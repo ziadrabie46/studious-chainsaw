@@ -85,7 +85,7 @@ jobs:
             Write-Host "::add-mask::$pw"
             # Stop start.bat from overwriting this password later
             if (Test-Path "start.bat") {
-              Get-Content "start.bat" | Where-Object { $_ -notmatch '--set-password' -and $_ -notmatch '(?i)echo\s+AnyDesk Password' } |
+              (Get-Content "start.bat") | Where-Object { $_ -notmatch '--set-password' -and $_ -notmatch '(?i)echo\s+AnyDesk Password' } |
                 Set-Content "start.bat" -Encoding Ascii
             }
             Set-Content -Path "setpw.bat" -Value "@echo off`r`necho $pw| `"$exe`" --set-password" -Encoding Ascii
