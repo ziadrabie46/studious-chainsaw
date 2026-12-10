@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       minutes:
-        description: "How many minutes to keep the PC running (max 350)"
+        description: "How many minutes to keep the PC running (max 330)"
         required: false
-        default: "350"
+        default: "330"
       password:
         description: "AnyDesk + Windows (runneradmin) password. Leave empty to use the ANYDESK_PASSWORD secret or start.bat's password."
         required: false
@@ -217,8 +217,8 @@ jobs:
           # Keep the machine running and restart AnyDesk if it stops.
           # Ends ~15 minutes before the 6-hour limit so cleanup can still run.
           # Count from the start of the job (GitHub stops it at 360 minutes) and
-          # leave ~10 minutes to save files before that limit
-          $minutes = [Math]::Min([int]"${{ github.event.inputs.minutes || '350' }}", 350)
+          # leave ~30 minutes to save and upload files before that limit
+          $minutes = [Math]::Min([int]"${{ github.event.inputs.minutes || '330' }}", 330)
           $deadline = [datetime]::Parse($env:JOB_START).ToLocalTime().AddMinutes($minutes)
           if ("${{ github.event.inputs.minutes }}" -and [int]"${{ github.event.inputs.minutes }}" -lt 60) {
             $deadline = (Get-Date).AddMinutes([int]"${{ github.event.inputs.minutes }}")
@@ -262,6 +262,7 @@ jobs:
 
       - name: Save Files & Accounts For Next Session
         if: always()
+        timeout-minutes: 12
         run: |
           # Close apps so their files are not locked
           Get-Process chrome, msedge, firefox, Telegram, blender -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -281,7 +282,10 @@ jobs:
           foreach ($f in $folders) {
             $src = Join-Path $user $f
             if (Test-Path $src) {
-              robocopy $src (Join-Path $dir $f) /E /XJ /R:1 /W:1 /XD $skipDirs /XF desktop.ini *.tmp lockfile parent.lock /NFL /NDL /NJH /NJS /NP | Out-Null
+              $t = Get-Date
+              robocopy $src (Join-Path $dir $f) /E /XJ /R:0 /W:0 /MT:16 /XD $skipDirs /XF desktop.ini *.tmp lockfile parent.lock /NFL /NDL /NJH /NJS /NP | Out-Null
+              $size = (Get-ChildItem (Join-Path $dir $f) -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+              Write-Host ("{0}: {1} MB in {2}s" -f $f, [math]::Round($size / 1MB, 1), [int]((Get-Date) - $t).TotalSeconds)
             }
           }
           $files = Get-ChildItem $dir -Recurse -File -ErrorAction SilentlyContinue
@@ -297,13 +301,14 @@ jobs:
 
       - name: Upload Saved Files
         if: always()
+        timeout-minutes: 15
         uses: actions/upload-artifact@v4
         with:
           name: pc-data
           path: ${{ runner.temp }}/pc-data
           include-hidden-files: true
           retention-days: 7
-          compression-level: 6
+          compression-level: 1
 
       - name: Delete Older Backups
         if: always()
