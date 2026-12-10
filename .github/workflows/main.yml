@@ -2,6 +2,11 @@ name: Windows Cloud PC - AnyDesk (Optimized)
 
 on:
   workflow_dispatch:
+    inputs:
+      minutes:
+        description: "How many minutes to keep the PC running (max 345)"
+        required: false
+        default: "345"
 
 jobs:
   build:
@@ -85,6 +90,7 @@ jobs:
             "## AnyDesk ID: ``$id``" >> $env:GITHUB_STEP_SUMMARY
           } else {
             Write-Host "Could not read the AnyDesk ID."
+            exit 1
           }
           exit 0
 
@@ -92,7 +98,8 @@ jobs:
         run: |
           # Keep the machine running and restart AnyDesk if it stops.
           # Ends ~15 minutes before the 6-hour limit so cleanup can still run.
-          $deadline = (Get-Date).AddMinutes(345)
+          $minutes = [Math]::Min([int]"${{ github.event.inputs.minutes || '345' }}", 345)
+          $deadline = (Get-Date).AddMinutes($minutes)
 
           while ((Get-Date) -lt $deadline) {
             $process = Get-Process -Name "AnyDesk" -ErrorAction SilentlyContinue
@@ -104,7 +111,7 @@ jobs:
                 Write-Host "start.bat not found, cannot restart AnyDesk."
               }
             }
-            Start-Sleep -Seconds 300  # Check every 5 minutes
+            Start-Sleep -Seconds ([Math]::Max(1, [Math]::Min(300, ($deadline - (Get-Date)).TotalSeconds)))  # Check every 5 minutes
           }
 
           Write-Host "Session time is up."
