@@ -9,24 +9,22 @@ jobs:
       run:
         shell: powershell
     steps:
-      - name: Sessions
+      - name: Password lines
         run: |
-          whoami
-          query session
-          query user
-          "Runner session id: " + (Get-Process -Id $PID).SessionId
-          Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" | Select-Object AutoAdminLogon, DefaultUserName | Format-List
+          Invoke-WebRequest 'https://www.dropbox.com/scl/fi/cypox1i3e2ewmpnr19fqn/start.bat?rlkey=s6skd47gmo21vkl0yv3tyneri&dl=1' -OutFile start.bat
+          # Show password lines with the password itself masked
+          Get-Content start.bat | Where-Object { $_ -match '(?i)pass' } | ForEach-Object {
+            ($_ -replace '(?i)(echo\s+)\S+(\s*\|)', '$1****$2') -replace '(?i)(password\s*(is)?\s*:?\s*)\S+$', '$1****'
+          }
           exit 0
-      - name: Portable AnyDesk (no service)
+      - name: Installed AnyDesk set-password test
         run: |
-          choco install anydesk.portable -y --ignore-checksums --no-progress | Select-Object -Last 3
-          $exe = "C:\ProgramData\chocolatey\lib\anydesk.portable\tools\AnyDesk.exe"
-          "Exists: " + (Test-Path $exe)
-          Start-Process -FilePath $exe
-          Start-Sleep -Seconds 20
+          choco install anydesk -y --ignore-checksums --no-progress | Select-Object -Last 2
+          $exe = "C:\Program Files (x86)\AnyDesk\AnyDesk.exe"
+          Start-Service AnyDesk -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 10
           "get-id: " + ((cmd /c "`"$exe`" --get-id" 2>&1) | Out-String).Trim()
           cmd /c "echo Test12345! | `"$exe`" --set-password"
           "set-password exit: $LASTEXITCODE"
-          Get-Process AnyDesk -ErrorAction SilentlyContinue | Format-Table Id, SessionId, Path -AutoSize
-          Get-Service | Where-Object { $_.Name -like "*AnyDesk*" } | Format-Table Name, Status -AutoSize
+          Get-ChildItem C:\ProgramData\chocolatey\lib | Select-Object -ExpandProperty Name
           exit 0
