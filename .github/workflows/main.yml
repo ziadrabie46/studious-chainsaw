@@ -17,7 +17,7 @@ jobs:
     name: Start Building...
     runs-on: windows-latest
     permissions:
-      actions: read
+      actions: write   # read old backups and delete outdated ones
       contents: read
     # GitHub-hosted runners stop any job after 6 hours (360 minutes).
     # Higher values are ignored, so 360 is the real maximum.
@@ -31,6 +31,14 @@ jobs:
       ANYDESK_PASSWORD: ${{ secrets.ANYDESK_PASSWORD }}
 
     steps:
+      - name: Get Settings Files
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            programs.txt
+            backup-folders.txt
+          sparse-checkout-cone-mode: false
+
       - name: Downloading & Installing Essentials
         # Windows PowerShell keeps the module paths that Downloads.bat's
         # powershell calls need (ConvertTo-SecureString failed under pwsh).
@@ -51,7 +59,37 @@ jobs:
           }
           exit 0
 
-      - name: Restore Saved Files From Last Session
+      - name: Install Saved Programs
+        timeout-minutes: 30
+        run: |
+          # Install every program listed in programs.txt
+          if (Test-Path "programs.txt") {
+            $pkgs = Get-Content "programs.txt" | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith("#") }
+            foreach ($p in $pkgs) {
+              Write-Host "Installing $p..."
+              choco install $p -y --ignore-checksums --no-progress --limit-output | Select-Object -Last 2
+            }
+          }
+
+          # Blender needs OpenGL 4.3 and these machines have no graphics card:
+          # add Mesa (software OpenGL) next to blender.exe
+          $blender = Get-ChildItem "C:\Program Files\Blender Foundation" -Recurse -Filter blender.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($blender) {
+            $h = @{ Authorization = "Bearer ${{ github.token }}" }
+            $rel = Invoke-RestMethod "https://api.github.com/repos/pal1000/mesa-dist-win/releases/latest" -Headers $h
+            $asset = $rel.assets | Where-Object { $_.name -like "*release-msvc.7z" } | Select-Object -First 1
+            Invoke-WebRequest $asset.browser_download_url -OutFile "$env:RUNNER_TEMP\mesa.7z"
+            & "C:\Program Files\7-Zip\7z.exe" x "$env:RUNNER_TEMP\mesa.7z" "-o$env:RUNNER_TEMP\mesa" -y | Out-Null
+            foreach ($dll in "opengl32.dll", "libgallium_wgl.dll", "libglapi.dll") {
+              $src = "$env:RUNNER_TEMP\mesa\x64\$dll"
+              if (Test-Path $src) { Copy-Item $src $blender.DirectoryName -Force }
+            }
+            [Environment]::SetEnvironmentVariable("GALLIUM_DRIVER", "llvmpipe", "Machine")
+            Write-Host "Mesa $($rel.tag_name) added to $($blender.DirectoryName)"
+          }
+          exit 0
+
+      - name: Restore Saved Files & Accounts
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -68,10 +106,9 @@ jobs:
           $dir = Join-Path $env:RUNNER_TEMP "pc-data-restore"
           Expand-Archive -Path $zip -DestinationPath $dir -Force
 
-          $user = "C:\Users\runneradmin"
-          foreach ($f in Get-ChildItem $dir -Directory) {
-            robocopy $f.FullName (Join-Path $user $f.Name) /E /NFL /NDL /NJH /NJS /NP | Out-Null
-          }
+          # Close apps that would lock their data, then copy everything back
+          Get-Process chrome, msedge, firefox, Telegram, blender -ErrorAction SilentlyContinue | Stop-Process -Force
+          robocopy $dir "C:\Users\runneradmin" /E /XF saved-at.txt /NFL /NDL /NJH /NJS /NP | Out-Null
           $n = (Get-ChildItem $dir -Recurse -File).Count
           Write-Host "Restored $n files."
           exit 0
@@ -213,21 +250,33 @@ jobs:
 
           Write-Host "Session time is up."
 
-      - name: Save Files For Next Session
+      - name: Save Files & Accounts For Next Session
         if: always()
         run: |
-          # Copy the user's folders so the next run can restore them
+          # Close apps so their files are not locked
+          Get-Process chrome, msedge, firefox, Telegram, blender -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 3
+
           $user = "C:\Users\runneradmin"
           $dir = Join-Path $env:RUNNER_TEMP "pc-data"
           New-Item -ItemType Directory -Path $dir -Force | Out-Null
-          foreach ($name in "Desktop", "Documents", "Downloads", "Pictures", "Videos", "Music") {
-            $src = Join-Path $user $name
+          $folders = if (Test-Path "backup-folders.txt") {
+            Get-Content "backup-folders.txt" | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith("#") }
+          } else { @("Desktop", "Documents", "Downloads") }
+
+          # Skip caches: they are big and get rebuilt
+          $skipDirs = @("Cache", "Code Cache", "GPUCache", "ShaderCache", "GrShaderCache", "DawnCache",
+                        "DawnGraphiteCache", "DawnWebGPUCache", "Service Worker", "Crashpad", "cache2",
+                        "Temp", "user_data", "emoji")
+          foreach ($f in $folders) {
+            $src = Join-Path $user $f
             if (Test-Path $src) {
-              robocopy $src (Join-Path $dir $name) /E /XF desktop.ini /XJ /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+              robocopy $src (Join-Path $dir $f) /E /XJ /R:1 /W:1 /XD $skipDirs /XF desktop.ini *.tmp lockfile parent.lock /NFL /NDL /NJH /NJS /NP | Out-Null
             }
           }
-          $n = (Get-ChildItem $dir -Recurse -File -ErrorAction SilentlyContinue).Count
-          Write-Host "Saving $n files."
+          $files = Get-ChildItem $dir -Recurse -File -ErrorAction SilentlyContinue
+          $mb = [math]::Round((($files | Measure-Object Length -Sum).Sum) / 1MB, 1)
+          Write-Host "Saving $($files.Count) files ($mb MB)."
           # Keep at least one file so the upload never fails
           Set-Content -Path (Join-Path $dir "saved-at.txt") -Value (Get-Date).ToString("u")
           exit 0
@@ -238,8 +287,24 @@ jobs:
         with:
           name: pc-data
           path: ${{ runner.temp }}/pc-data
-          retention-days: 3
+          include-hidden-files: true
+          retention-days: 7
           compression-level: 6
+
+      - name: Delete Older Backups
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Keep only the newest backup so storage does not fill up
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = "application/vnd.github+json" }
+          $arts = (Invoke-RestMethod "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts?name=pc-data&per_page=50" -Headers $headers).artifacts |
+            Sort-Object created_at -Descending
+          $arts | Select-Object -Skip 1 | ForEach-Object {
+            Invoke-RestMethod -Method Delete -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$($_.id)" -Headers $headers | Out-Null
+          }
+          Write-Host "Deleted $([math]::Max(0, $arts.Count - 1)) older backup(s)."
+          exit 0
 
       - name: Clean Up Temporary Files
         if: always()  # Run even if an earlier step failed or was cancelled
