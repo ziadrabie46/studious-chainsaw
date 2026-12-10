@@ -51,9 +51,12 @@ jobs:
 
           # start.bat points to the portable AnyDesk path, which does not exist,
           # so point it at the installed AnyDesk instead
+          # start.bat also calls "anydesk"/"anydesk.exe" by name, which is not on
+          # PATH, so its --set-password line silently failed. Use the full path.
           if (Test-Path "start.bat") {
-            (Get-Content "start.bat") -replace [regex]::Escape("C:\ProgramData\chocolatey\lib\anydesk.portable\tools\AnyDesk.exe"), $exe |
-              Set-Content "start.bat" -Encoding Ascii
+            $lines = (Get-Content "start.bat") -replace [regex]::Escape("C:\ProgramData\chocolatey\lib\anydesk.portable\tools\AnyDesk.exe"), $exe
+            $lines = $lines -replace '(?i)(?<![\\\w"])anydesk(\.exe)?(?=\s+--)', "`"$exe`""
+            $lines | Set-Content "start.bat" -Encoding Ascii
           }
 
           # Make sure the AnyDesk service is running
@@ -67,6 +70,19 @@ jobs:
           }
           Start-Sleep -Seconds 5
           Get-Service | Where-Object { $_.Name -like "*AnyDesk*" } | Format-Table Name, Status -AutoSize
+
+          # Set the AnyDesk password now, using start.bat's own password line
+          if (Test-Path "start.bat") {
+            $pwLine = Get-Content "start.bat" | Where-Object { $_ -match '--set-password' } | Select-Object -First 1
+            if ($pwLine) {
+              Set-Content -Path "setpw.bat" -Value "@echo off`r`n$pwLine" -Encoding Ascii
+              cmd /c setpw.bat
+              Remove-Item "setpw.bat" -Force
+              Write-Host "AnyDesk password set (exit code $LASTEXITCODE)."
+            } else {
+              Write-Host "No --set-password line found in start.bat."
+            }
+          }
 
           # Run start.bat in the background (it sets the password and may block)
           if (Test-Path "start.bat") {
