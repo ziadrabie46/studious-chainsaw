@@ -17,50 +17,76 @@ jobs:
 
     steps:
       - name: Downloading & Installing Essentials
+        # Windows PowerShell keeps the module paths that Downloads.bat's
+        # powershell calls need (ConvertTo-SecureString failed under pwsh).
+        shell: powershell
         run: |
           # Download the .bat file that installs the essential components
           Invoke-WebRequest -Uri "https://www.dropbox.com/scl/fi/7eiczvgil84czu55dxep3/Downloads.bat?rlkey=wzdc1wxjsph2b7r0atplmdz3p&dl=1" -OutFile "Downloads.bat"
+
+          # Show what Downloads.bat does, hiding any password lines
+          Get-Content "Downloads.bat" | ForEach-Object {
+            if ($_ -match '(?i)pass') { '[hidden line]' } else { $_ }
+          }
 
           # Run the .bat script to install the components
           cmd /c Downloads.bat
           if ($LASTEXITCODE -ne 0) {
             Write-Host "Downloads.bat exited with code $LASTEXITCODE."
           }
+          exit 0
 
       - name: Log In To AnyDesk
         timeout-minutes: 10
+        shell: powershell
         run: |
-          # start.bat can block (pause / endless loop), so run it in the background
+          $exe = "C:\Program Files (x86)\AnyDesk\AnyDesk.exe"
+          if (-not (Test-Path $exe)) { $exe = "C:\Program Files\AnyDesk\AnyDesk.exe" }
+          Write-Host "AnyDesk path: $exe"
+
+          # start.bat points to the portable AnyDesk path, which does not exist,
+          # so point it at the installed AnyDesk instead
           if (Test-Path "start.bat") {
-            # Show what start.bat does, hiding any password lines
-            Get-Content "start.bat" | ForEach-Object {
-              if ($_ -match '(?i)pass') { '[hidden line]' } else { $_ }
-            }
-            Start-Process -FilePath "cmd.exe" -ArgumentList "/c start.bat" -WindowStyle Hidden
-          } else {
-            Write-Host "start.bat not found. Files here:"
-            Get-ChildItem | Select-Object -ExpandProperty Name
+            (Get-Content "start.bat") -replace [regex]::Escape("C:\ProgramData\chocolatey\lib\anydesk.portable\tools\AnyDesk.exe"), $exe |
+              Set-Content "start.bat" -Encoding Ascii
           }
 
-          # Wait for AnyDesk to start and print its ID (up to ~3 minutes)
+          # Make sure the AnyDesk service is running
+          $svc = Get-Service | Where-Object { $_.Name -like "*AnyDesk*" } | Select-Object -First 1
+          if ($svc) {
+            Set-Service -Name $svc.Name -StartupType Automatic
+            Start-Service -Name $svc.Name -ErrorAction SilentlyContinue
+          } else {
+            Start-Process -FilePath $exe -ArgumentList "--install `"$(Split-Path $exe)`" --start-with-win --silent" -Wait
+            Start-Service -Name "AnyDesk" -ErrorAction SilentlyContinue
+          }
+          Start-Sleep -Seconds 5
+          Get-Service | Where-Object { $_.Name -like "*AnyDesk*" } | Format-Table Name, Status -AutoSize
+
+          # Run start.bat in the background (it sets the password and may block)
+          if (Test-Path "start.bat") {
+            Start-Process -FilePath "cmd.exe" -ArgumentList "/c start.bat" -WindowStyle Hidden
+          } else {
+            Write-Host "start.bat not found."
+          }
+
+          # Wait for a real numeric AnyDesk ID (up to ~3 minutes)
           $id = ""
-          for ($i = 0; $i -lt 36 -and -not $id; $i++) {
+          for ($i = 0; $i -lt 36; $i++) {
             Start-Sleep -Seconds 5
-            $p = Get-Process -Name "AnyDesk" -ErrorAction SilentlyContinue | Select-Object -First 1
-            $exe = if ($p -and $p.Path) { $p.Path } else {
-              @("C:\Program Files (x86)\AnyDesk\AnyDesk.exe", "C:\Program Files\AnyDesk\AnyDesk.exe", "$PWD\AnyDesk.exe") |
-                Where-Object { Test-Path $_ } | Select-Object -First 1
-            }
-            if ($exe) { $id = ((cmd /c "`"$exe`" --get-id" 2>$null) | Out-String).Trim() }
+            $out = ((cmd /c "`"$exe`" --get-id" 2>$null) | Out-String).Trim()
+            if ($out -match '^\d+$' -and $out -ne "0") { $id = $out; break }
+            Write-Host "Waiting for AnyDesk... ($out)"
           }
 
           if ($id) {
             Write-Host "AnyDesk ID: $id"
+            Write-Host "::notice title=AnyDesk ID::$id"
             "## AnyDesk ID: ``$id``" >> $env:GITHUB_STEP_SUMMARY
           } else {
             Write-Host "Could not read the AnyDesk ID."
-            Get-Process | Where-Object { $_.Name -match 'any' } | Format-Table Name, Id, Path -AutoSize
           }
+          exit 0
 
       - name: Keep Alive & Restart AnyDesk if Needed
         run: |
@@ -73,7 +99,7 @@ jobs:
             if (-not $process) {
               Write-Host "AnyDesk is not running, restarting..."
               if (Test-Path "start.bat") {
-                cmd /c start.bat
+                Start-Process -FilePath "cmd.exe" -ArgumentList "/c start.bat" -WindowStyle Hidden
               } else {
                 Write-Host "start.bat not found, cannot restart AnyDesk."
               }
