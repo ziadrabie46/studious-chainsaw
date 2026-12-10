@@ -101,7 +101,25 @@ jobs:
           $minutes = [Math]::Min([int]"${{ github.event.inputs.minutes || '345' }}", 345)
           $deadline = (Get-Date).AddMinutes($minutes)
 
+          # Stop Windows from sleeping, turning off the screen or locking,
+          # which can drop the AnyDesk connection
+          powercfg /change standby-timeout-ac 0
+          powercfg /change monitor-timeout-ac 0
+          powercfg /change hibernate-timeout-ac 0
+          powercfg /hibernate off
+          Set-ItemProperty -Path "HKCU:\Control Panel\Desktop" -Name ScreenSaveActive -Value 0 -ErrorAction SilentlyContinue
+          New-Item -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Personalization" -Force | Out-Null
+          Set-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Personalization" -Name NoLockScreen -Value 1 -Type DWord
+
           while ((Get-Date) -lt $deadline) {
+            # Restart the AnyDesk service if it stopped
+            $svc = Get-Service | Where-Object { $_.Name -like "*AnyDesk*" } | Select-Object -First 1
+            if ($svc -and $svc.Status -ne "Running") {
+              Write-Host "AnyDesk service stopped, starting it..."
+              Start-Service -Name $svc.Name -ErrorAction SilentlyContinue
+            }
+
+            # Restart AnyDesk itself if it is not running
             $process = Get-Process -Name "AnyDesk" -ErrorAction SilentlyContinue
             if (-not $process) {
               Write-Host "AnyDesk is not running, restarting..."
@@ -111,7 +129,9 @@ jobs:
                 Write-Host "start.bat not found, cannot restart AnyDesk."
               }
             }
-            Start-Sleep -Seconds ([Math]::Max(1, [Math]::Min(300, ($deadline - (Get-Date)).TotalSeconds)))  # Check every 5 minutes
+
+            # Check every 30 seconds
+            Start-Sleep -Seconds ([Math]::Max(1, [Math]::Min(30, ($deadline - (Get-Date)).TotalSeconds)))
           }
 
           Write-Host "Session time is up."
