@@ -1,4 +1,4 @@
-name: Windows Cloud PC - AnyDesk (Optimized)
+name: Windows Cloud PC - RustDesk
 
 on:
   workflow_dispatch:
@@ -8,7 +8,7 @@ on:
         required: false
         default: "330"
       password:
-        description: "AnyDesk + Windows (runneradmin) password. Leave empty to use the ANYDESK_PASSWORD secret or start.bat's password."
+        description: "RustDesk + Windows (runneradmin) password. Leave empty to use the ANYDESK_PASSWORD secret or start.bat's password."
         required: false
         default: ""
 
@@ -118,112 +118,123 @@ jobs:
           Write-Host "Restored $n files."
           exit 0
 
-      - name: Log In To AnyDesk
-        timeout-minutes: 10
+      - name: Install TikTok LIVE Studio
+        timeout-minutes: 15
+        run: |
+          # TikTok LIVE Studio is not on Chocolatey: try winget, then TikTok's download page
+          $done = $false
+          if (Get-Command winget -ErrorAction SilentlyContinue) {
+            $found = winget search "TikTok LIVE Studio" --accept-source-agreements 2>&1 | Out-String
+            Write-Host $found
+            $line = ($found -split "`n") | Where-Object { $_ -match 'TikTok LIVE Studio' } | Select-Object -First 1
+            if ($line) {
+              $wid = ($line -split '\s{2,}')[1]
+              winget install --id $wid -e --silent --accept-package-agreements --accept-source-agreements
+              $done = ($LASTEXITCODE -eq 0)
+            }
+          }
+          if (-not $done) {
+            foreach ($page in "https://www.tiktok.com/studio/download", "https://live.tiktok.com/studio/download") {
+              try {
+                $html = (Invoke-WebRequest $page -UseBasicParsing -Headers @{ "User-Agent" = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" }).Content
+                $url = [regex]::Matches($html, 'https?:[^"''\s]+?\.exe') | ForEach-Object { $_.Value -replace '\\u002F', '/' -replace '\\/', '/' } | Select-Object -First 1
+                if ($url) {
+                  Write-Host "Installer: $url"
+                  Invoke-WebRequest $url -OutFile "$env:RUNNER_TEMP\tiktok-live-studio.exe"
+                  Start-Process "$env:RUNNER_TEMP\tiktok-live-studio.exe" -ArgumentList "/S" -Wait
+                  $done = $true
+                  break
+                }
+              } catch { Write-Host "Could not read $page : $($_.Exception.Message)" }
+            }
+          }
+          $app = Get-ChildItem "$env:LOCALAPPDATA\Programs", "C:\Program Files", "C:\Program Files (x86)" -Recurse -Filter "*LIVE Studio*.exe" -Depth 3 -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($app) {
+            Write-Host "TikTok LIVE Studio installed: $($app.FullName)"
+            $ws = New-Object -ComObject WScript.Shell
+            $lnk = $ws.CreateShortcut("C:\Users\Public\Desktop\TikTok LIVE Studio.lnk")
+            $lnk.TargetPath = $app.FullName
+            $lnk.Save()
+          } else {
+            Write-Host "TikTok LIVE Studio could not be installed automatically."
+          }
+          exit 0
+
+      - name: Start RustDesk
+        timeout-minutes: 15
         shell: powershell
         run: |
-          $exe = "C:\Program Files (x86)\AnyDesk\AnyDesk.exe"
-          if (-not (Test-Path $exe)) { $exe = "C:\Program Files\AnyDesk\AnyDesk.exe" }
-          Write-Host "AnyDesk path: $exe"
+          # AnyDesk limits free sessions on servers, so use RustDesk instead
+          Get-Service | Where-Object { $_.Name -like "*AnyDesk*" } | Stop-Service -Force -ErrorAction SilentlyContinue
+          Get-Process AnyDesk -ErrorAction SilentlyContinue | Stop-Process -Force
 
-          # start.bat points to the portable AnyDesk path, which does not exist,
-          # so point it at the installed AnyDesk instead
-          # start.bat also calls "anydesk"/"anydesk.exe" by name, which is not on
-          # PATH, so its --set-password line silently failed. Use the full path.
-          if (Test-Path "start.bat") {
-            $lines = (Get-Content "start.bat") -replace [regex]::Escape("C:\ProgramData\chocolatey\lib\anydesk.portable\tools\AnyDesk.exe"), $exe
-            $lines = $lines -replace '(?i)(?<![\\\w"])anydesk(\.exe)?(?=\s+--)', "`"$exe`""
-            $lines | Set-Content "start.bat" -Encoding Ascii
+          choco install rustdesk -y --ignore-checksums --no-progress --limit-output | Select-Object -Last 2
+          $exe = "C:\Program Files\RustDesk\rustdesk.exe"
+          if (-not (Test-Path $exe)) {
+            $exe = (Get-ChildItem "C:\Program Files", "C:\ProgramData\chocolatey\lib" -Recurse -Filter rustdesk.exe -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
           }
+          Write-Host "RustDesk path: $exe"
 
-          # Make sure the AnyDesk service is running
-          $svc = Get-Service | Where-Object { $_.Name -like "*AnyDesk*" } | Select-Object -First 1
-          if ($svc) {
-            Set-Service -Name $svc.Name -StartupType Automatic
-            Start-Service -Name $svc.Name -ErrorAction SilentlyContinue
-          } else {
-            Start-Process -FilePath $exe -ArgumentList "--install `"$(Split-Path $exe)`" --start-with-win --silent" -Wait
-            Start-Service -Name "AnyDesk" -ErrorAction SilentlyContinue
+          # Make sure RustDesk runs as a service so it works without a login
+          if (-not (Get-Service -Name RustDesk -ErrorAction SilentlyContinue)) {
+            Start-Process $exe -ArgumentList "--install-service" -Wait
+            Start-Sleep -Seconds 10
           }
-          Start-Sleep -Seconds 5
-          Get-Service | Where-Object { $_.Name -like "*AnyDesk*" } | Format-Table Name, Status -AutoSize
+          Start-Service -Name RustDesk -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 10
+          Get-Service | Where-Object { $_.Name -like "*RustDesk*" } | Format-Table Name, Status -AutoSize
 
-          # Custom password: workflow input first, then the ANYDESK_PASSWORD secret
+          # Password: workflow input first, then the ANYDESK_PASSWORD secret
           $pw = "${{ github.event.inputs.password }}"
           if (-not $pw) { $pw = $env:ANYDESK_PASSWORD }
           if ($pw) {
             Write-Host "::add-mask::$pw"
-            # Stop start.bat from overwriting this password later
-            if (Test-Path "start.bat") {
-              (Get-Content "start.bat") | Where-Object { $_ -notmatch '--set-password' -and $_ -notmatch '(?i)echo\s+AnyDesk Password' } |
-                Set-Content "start.bat" -Encoding Ascii
-            }
-            Set-Content -Path "setpw.bat" -Value "@echo off`r`necho $pw| `"$exe`" --set-password" -Encoding Ascii
-            cmd /c setpw.bat
-            Write-Host "AnyDesk password set (exit code $LASTEXITCODE)."
-            Remove-Item "setpw.bat" -Force
+            Start-Process $exe -ArgumentList "--password", $pw -Wait
+            Write-Host "RustDesk password set."
             net user runneradmin "$pw" | Out-Null
             Write-Host "Windows password for runneradmin set (exit code $LASTEXITCODE)."
-          }
-
-          # Otherwise use start.bat's own password line
-          if (-not $pw -and (Test-Path "start.bat")) {
-            $pwLine = Get-Content "start.bat" | Where-Object { $_ -match '--set-password' } | Select-Object -First 1
-            if ($pwLine) {
-              Set-Content -Path "setpw.bat" -Value "@echo off`r`n$pwLine" -Encoding Ascii
-              cmd /c setpw.bat
-              Remove-Item "setpw.bat" -Force
-              Write-Host "AnyDesk password set (exit code $LASTEXITCODE)."
-            } else {
-              Write-Host "No --set-password line found in start.bat."
-            }
-          }
-
-          # Run start.bat in the background (it sets the password and may block)
-          if (Test-Path "start.bat") {
-            Start-Process -FilePath "cmd.exe" -ArgumentList "/c start.bat" -WindowStyle Hidden
           } else {
-            Write-Host "start.bat not found."
+            Write-Host "No password given: RustDesk will show a random one-time password."
           }
 
-          # Wait for a real numeric AnyDesk ID (up to ~3 minutes)
+          # Wait for the RustDesk ID (up to ~3 minutes)
           $id = ""
           for ($i = 0; $i -lt 36; $i++) {
+            $out = (cmd /c "`"$exe`" --get-id | more" 2>$null | Out-String).Trim()
+            if ($out -match '^\d{6,}$') { $id = $out; break }
+            Write-Host "Waiting for RustDesk... ($out)"
             Start-Sleep -Seconds 5
-            $out = ((cmd /c "`"$exe`" --get-id" 2>$null) | Out-String).Trim()
-            if ($out -match '^\d+$' -and $out -ne "0") { $id = $out; break }
-            Write-Host "Waiting for AnyDesk... ($out)"
           }
 
           if ($id) {
-            Write-Host "AnyDesk ID: $id"
-            Write-Host "::notice title=AnyDesk ID::$id"
-            "## AnyDesk ID: ``$id``" >> $env:GITHUB_STEP_SUMMARY
-            Set-Content -Path "anydesk-id.txt" -Value $id
-            # Also publish the ID as a commit status, readable while the PC runs
+            Write-Host "RustDesk ID: $id"
+            Write-Host "::notice title=RustDesk ID::$id"
+            "## RustDesk ID: ``$id``" >> $env:GITHUB_STEP_SUMMARY
+            Set-Content -Path "remote-id.txt" -Value $id
+            # Publish the ID as a commit status, readable while the PC runs
             try {
-              $body = @{ state = "success"; context = "AnyDesk ID (run $env:GITHUB_RUN_ID)"; description = "$id"
+              $body = @{ state = "success"; context = "RustDesk ID (run $env:GITHUB_RUN_ID)"; description = "$id"
                          target_url = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID" } | ConvertTo-Json
               Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/statuses/$env:GITHUB_SHA" `
                 -Headers @{ Authorization = "Bearer ${{ github.token }}"; Accept = "application/vnd.github+json" } `
                 -Body $body -ContentType "application/json" | Out-Null
             } catch { Write-Host "Could not publish the ID status: $($_.Exception.Message)" }
           } else {
-            Write-Host "Could not read the AnyDesk ID."
+            Write-Host "Could not read the RustDesk ID."
             exit 1
           }
           exit 0
 
-      - name: Publish AnyDesk ID
+      - name: Publish RustDesk ID
         uses: actions/upload-artifact@v4
         with:
-          name: anydesk-id
-          path: anydesk-id.txt
+          name: remote-id
+          path: remote-id.txt
           retention-days: 1
 
-      - name: Keep Alive & Restart AnyDesk if Needed
+      - name: Keep Alive & Restart RustDesk if Needed
         run: |
-          # Keep the machine running and restart AnyDesk if it stops.
+          # Keep the machine running and restart RustDesk if it stops.
           # Ends ~15 minutes before the 6-hour limit so cleanup can still run.
           # Count from the start of the job (GitHub stops it at 360 minutes) and
           # leave ~30 minutes to save and upload files before that limit
@@ -235,7 +246,7 @@ jobs:
           Write-Host "PC will run until $($deadline.ToUniversalTime().ToString('u'))"
 
           # Stop Windows from sleeping, turning off the screen or locking,
-          # which can drop the AnyDesk connection
+          # which can drop the remote connection
           powercfg /change standby-timeout-ac 0
           powercfg /change monitor-timeout-ac 0
           powercfg /change hibernate-timeout-ac 0
@@ -244,23 +255,17 @@ jobs:
           New-Item -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Personalization" -Force | Out-Null
           Set-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Personalization" -Name NoLockScreen -Value 1 -Type DWord
 
+          $exe = "C:\Program Files\RustDesk\rustdesk.exe"
           while ((Get-Date) -lt $deadline) {
-            # Restart the AnyDesk service if it stopped
-            $svc = Get-Service | Where-Object { $_.Name -like "*AnyDesk*" } | Select-Object -First 1
+            # Restart the RustDesk service if it stopped
+            $svc = Get-Service -Name RustDesk -ErrorAction SilentlyContinue
             if ($svc -and $svc.Status -ne "Running") {
-              Write-Host "AnyDesk service stopped, starting it..."
-              Start-Service -Name $svc.Name -ErrorAction SilentlyContinue
+              Write-Host "RustDesk service stopped, starting it..."
+              Start-Service -Name RustDesk -ErrorAction SilentlyContinue
             }
-
-            # Restart AnyDesk itself if it is not running
-            $process = Get-Process -Name "AnyDesk" -ErrorAction SilentlyContinue
-            if (-not $process) {
-              Write-Host "AnyDesk is not running, restarting..."
-              if (Test-Path "start.bat") {
-                Start-Process -FilePath "cmd.exe" -ArgumentList "/c start.bat" -WindowStyle Hidden
-              } else {
-                Write-Host "start.bat not found, cannot restart AnyDesk."
-              }
+            if (-not $svc -and (Test-Path $exe)) {
+              Write-Host "RustDesk service missing, reinstalling it..."
+              Start-Process $exe -ArgumentList "--install-service" -Wait
             }
 
             # Check every 30 seconds
