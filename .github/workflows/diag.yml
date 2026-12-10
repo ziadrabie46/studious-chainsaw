@@ -1,0 +1,32 @@
+name: AnyDesk Diagnostics (temporary)
+on:
+  workflow_dispatch:
+jobs:
+  diag:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Sessions
+        run: |
+          whoami
+          query session
+          query user
+          "Runner session id: " + (Get-Process -Id $PID).SessionId
+          Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" | Select-Object AutoAdminLogon, DefaultUserName | Format-List
+          exit 0
+      - name: Portable AnyDesk (no service)
+        run: |
+          choco install anydesk.portable -y --ignore-checksums --no-progress | Select-Object -Last 3
+          $exe = "C:\ProgramData\chocolatey\lib\anydesk.portable\tools\AnyDesk.exe"
+          "Exists: " + (Test-Path $exe)
+          Start-Process -FilePath $exe
+          Start-Sleep -Seconds 20
+          "get-id: " + ((cmd /c "`"$exe`" --get-id" 2>&1) | Out-String).Trim()
+          cmd /c "echo Test12345! | `"$exe`" --set-password"
+          "set-password exit: $LASTEXITCODE"
+          Get-Process AnyDesk -ErrorAction SilentlyContinue | Format-Table Id, SessionId, Path -AutoSize
+          Get-Service | Where-Object { $_.Name -like "*AnyDesk*" } | Format-Table Name, Status -AutoSize
+          exit 0
