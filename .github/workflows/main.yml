@@ -134,9 +134,18 @@ jobs:
             }
           }
           if (-not $done) {
-            foreach ($page in "https://www.tiktok.com/studio/download", "https://live.tiktok.com/studio/download") {
+            # The download link is built by JavaScript, so render the page in headless Edge
+            $edge = @("C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", "C:\Program Files\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+            foreach ($page in "https://www.tiktok.com/studio/download?lang=en", "https://www.tiktok.com/studio/download") {
               try {
-                $html = (Invoke-WebRequest $page -UseBasicParsing -Headers @{ "User-Agent" = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" }).Content
+                $html = ""
+                if ($edge) {
+                  $job = Start-Job { param($e, $u) & $e --headless=new --disable-gpu --virtual-time-budget=15000 --dump-dom $u 2>$null | Out-String } -ArgumentList $edge, $page
+                  if (Wait-Job $job -Timeout 90) { $html = Receive-Job $job } else { Stop-Job $job }
+                  Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
+                }
+                if (-not $html) { $html = (Invoke-WebRequest $page -UseBasicParsing -Headers @{ "User-Agent" = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" }).Content }
+                Write-Host "Page $page : $($html.Length) chars"
                 $url = [regex]::Matches($html, 'https?:[^"''\s]+?\.exe') | ForEach-Object { $_.Value -replace '\\u002F', '/' -replace '\\/', '/' } | Select-Object -First 1
                 if ($url) {
                   Write-Host "Installer: $url"
@@ -156,7 +165,8 @@ jobs:
             $lnk.TargetPath = $app.FullName
             $lnk.Save()
           } else {
-            Write-Host "TikTok LIVE Studio could not be installed automatically."
+            Write-Host "TikTok LIVE Studio could not be installed automatically; adding a download shortcut."
+            Set-Content -Path "C:\Users\Public\Desktop\Download TikTok LIVE Studio.url" -Value "[InternetShortcut]`r`nURL=https://www.tiktok.com/studio/download"
           }
           exit 0
 
