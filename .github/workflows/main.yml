@@ -1,0 +1,65 @@
+name: Windows Cloud PC - AnyDesk (Optimized)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Start Building...
+    runs-on: windows-latest
+    # GitHub-hosted runners stop any job after 6 hours (360 minutes).
+    # Higher values are ignored, so 360 is the real maximum.
+    timeout-minutes: 360
+
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Downloading & Installing Essentials
+        run: |
+          # Download the .bat file that installs the essential components
+          Invoke-WebRequest -Uri "https://www.dropbox.com/scl/fi/7eiczvgil84czu55dxep3/Downloads.bat?rlkey=wzdc1wxjsph2b7r0atplmdz3p&dl=1" -OutFile "Downloads.bat"
+
+          # Run the .bat script to install the components
+          cmd /c Downloads.bat
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "Downloads.bat exited with code $LASTEXITCODE."
+          }
+
+      - name: Log In To AnyDesk
+        run: |
+          # Check that start.bat exists before running it
+          if (Test-Path "start.bat") {
+            cmd /c start.bat
+          } else {
+            Write-Host "start.bat not found. Check the configuration."
+          }
+
+      - name: Keep Alive & Restart AnyDesk if Needed
+        run: |
+          # Keep the machine running and restart AnyDesk if it stops.
+          # Ends ~15 minutes before the 6-hour limit so cleanup can still run.
+          $deadline = (Get-Date).AddMinutes(345)
+
+          while ((Get-Date) -lt $deadline) {
+            $process = Get-Process -Name "AnyDesk" -ErrorAction SilentlyContinue
+            if (-not $process) {
+              Write-Host "AnyDesk is not running, restarting..."
+              if (Test-Path "start.bat") {
+                cmd /c start.bat
+              } else {
+                Write-Host "start.bat not found, cannot restart AnyDesk."
+              }
+            }
+            Start-Sleep -Seconds 300  # Check every 5 minutes
+          }
+
+          Write-Host "Session time is up."
+
+      - name: Clean Up Temporary Files
+        if: always()  # Run even if an earlier step failed or was cancelled
+        run: |
+          # Remove temporary files and logs
+          Remove-Item Downloads.bat -Force -ErrorAction SilentlyContinue
+          Write-Host "Cleanup complete."
