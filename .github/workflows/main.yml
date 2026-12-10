@@ -275,6 +275,10 @@ jobs:
             }
           }
           $files = Get-ChildItem $dir -Recurse -File -ErrorAction SilentlyContinue
+          # Show what takes the most space
+          $files | Group-Object { ($_.FullName.Substring($dir.Length + 1) -split '\\')[0..4] -join '\' } |
+            ForEach-Object { [pscustomobject]@{ MB = [math]::Round((($_.Group | Measure-Object Length -Sum).Sum) / 1MB, 1); Folder = $_.Name } } |
+            Sort-Object MB -Descending | Select-Object -First 15 | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
           $mb = [math]::Round((($files | Measure-Object Length -Sum).Sum) / 1MB, 1)
           Write-Host "Saving $($files.Count) files ($mb MB)."
           # Keep at least one file so the upload never fails
