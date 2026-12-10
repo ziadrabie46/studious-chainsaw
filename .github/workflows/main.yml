@@ -16,6 +16,9 @@ jobs:
   build:
     name: Start Building...
     runs-on: windows-latest
+    permissions:
+      actions: read
+      contents: read
     # GitHub-hosted runners stop any job after 6 hours (360 minutes).
     # Higher values are ignored, so 360 is the real maximum.
     timeout-minutes: 360
@@ -46,6 +49,31 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             Write-Host "Downloads.bat exited with code $LASTEXITCODE."
           }
+          exit 0
+
+      - name: Restore Saved Files From Last Session
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Find the newest saved backup from an earlier run
+          $api = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts?name=pc-data&per_page=20"
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = "application/vnd.github+json" }
+          $art = (Invoke-RestMethod -Uri $api -Headers $headers).artifacts |
+            Where-Object { -not $_.expired } | Sort-Object created_at -Descending | Select-Object -First 1
+          if (-not $art) { Write-Host "No saved files yet."; exit 0 }
+
+          Write-Host "Restoring backup from $($art.created_at) ($([math]::Round($art.size_in_bytes/1MB,1)) MB)"
+          $zip = Join-Path $env:RUNNER_TEMP "pc-data.zip"
+          Invoke-WebRequest -Uri $art.archive_download_url -Headers $headers -OutFile $zip
+          $dir = Join-Path $env:RUNNER_TEMP "pc-data-restore"
+          Expand-Archive -Path $zip -DestinationPath $dir -Force
+
+          $user = "C:\Users\runneradmin"
+          foreach ($f in Get-ChildItem $dir -Directory) {
+            robocopy $f.FullName (Join-Path $user $f.Name) /E /NFL /NDL /NJH /NJS /NP | Out-Null
+          }
+          $n = (Get-ChildItem $dir -Recurse -File).Count
+          Write-Host "Restored $n files."
           exit 0
 
       - name: Log In To AnyDesk
@@ -184,6 +212,34 @@ jobs:
           }
 
           Write-Host "Session time is up."
+
+      - name: Save Files For Next Session
+        if: always()
+        run: |
+          # Copy the user's folders so the next run can restore them
+          $user = "C:\Users\runneradmin"
+          $dir = Join-Path $env:RUNNER_TEMP "pc-data"
+          New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          foreach ($name in "Desktop", "Documents", "Downloads", "Pictures", "Videos", "Music") {
+            $src = Join-Path $user $name
+            if (Test-Path $src) {
+              robocopy $src (Join-Path $dir $name) /E /XF desktop.ini /XJ /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+            }
+          }
+          $n = (Get-ChildItem $dir -Recurse -File -ErrorAction SilentlyContinue).Count
+          Write-Host "Saving $n files."
+          # Keep at least one file so the upload never fails
+          Set-Content -Path (Join-Path $dir "saved-at.txt") -Value (Get-Date).ToString("u")
+          exit 0
+
+      - name: Upload Saved Files
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pc-data
+          path: ${{ runner.temp }}/pc-data
+          retention-days: 3
+          compression-level: 6
 
       - name: Clean Up Temporary Files
         if: always()  # Run even if an earlier step failed or was cancelled
