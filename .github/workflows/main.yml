@@ -7,6 +7,10 @@ on:
         description: "How many minutes to keep the PC running (max 345)"
         required: false
         default: "345"
+      password:
+        description: "AnyDesk + Windows (runneradmin) password. Leave empty to use the ANYDESK_PASSWORD secret or start.bat's password."
+        required: false
+        default: ""
 
 jobs:
   build:
@@ -19,6 +23,9 @@ jobs:
     defaults:
       run:
         shell: pwsh
+
+    env:
+      ANYDESK_PASSWORD: ${{ secrets.ANYDESK_PASSWORD }}
 
     steps:
       - name: Downloading & Installing Essentials
@@ -71,8 +78,26 @@ jobs:
           Start-Sleep -Seconds 5
           Get-Service | Where-Object { $_.Name -like "*AnyDesk*" } | Format-Table Name, Status -AutoSize
 
-          # Set the AnyDesk password now, using start.bat's own password line
-          if (Test-Path "start.bat") {
+          # Custom password: workflow input first, then the ANYDESK_PASSWORD secret
+          $pw = "${{ github.event.inputs.password }}"
+          if (-not $pw) { $pw = $env:ANYDESK_PASSWORD }
+          if ($pw) {
+            Write-Host "::add-mask::$pw"
+            # Stop start.bat from overwriting this password later
+            if (Test-Path "start.bat") {
+              Get-Content "start.bat" | Where-Object { $_ -notmatch '--set-password' -and $_ -notmatch '(?i)echo\s+AnyDesk Password' } |
+                Set-Content "start.bat" -Encoding Ascii
+            }
+            Set-Content -Path "setpw.bat" -Value "@echo off`r`necho $pw| `"$exe`" --set-password" -Encoding Ascii
+            cmd /c setpw.bat
+            Write-Host "AnyDesk password set (exit code $LASTEXITCODE)."
+            Remove-Item "setpw.bat" -Force
+            net user runneradmin "$pw" | Out-Null
+            Write-Host "Windows password for runneradmin set (exit code $LASTEXITCODE)."
+          }
+
+          # Otherwise use start.bat's own password line
+          if (-not $pw -and (Test-Path "start.bat")) {
             $pwLine = Get-Content "start.bat" | Where-Object { $_ -match '--set-password' } | Select-Object -First 1
             if ($pwLine) {
               Set-Content -Path "setpw.bat" -Value "@echo off`r`n$pwLine" -Encoding Ascii
@@ -104,11 +129,19 @@ jobs:
             Write-Host "AnyDesk ID: $id"
             Write-Host "::notice title=AnyDesk ID::$id"
             "## AnyDesk ID: ``$id``" >> $env:GITHUB_STEP_SUMMARY
+            Set-Content -Path "anydesk-id.txt" -Value $id
           } else {
             Write-Host "Could not read the AnyDesk ID."
             exit 1
           }
           exit 0
+
+      - name: Publish AnyDesk ID
+        uses: actions/upload-artifact@v4
+        with:
+          name: anydesk-id
+          path: anydesk-id.txt
+          retention-days: 1
 
       - name: Keep Alive & Restart AnyDesk if Needed
         run: |
