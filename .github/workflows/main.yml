@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       minutes:
-        description: "How many minutes to keep the PC running (max 345)"
+        description: "How many minutes to keep the PC running (max 350)"
         required: false
-        default: "345"
+        default: "350"
       password:
         description: "AnyDesk + Windows (runneradmin) password. Leave empty to use the ANYDESK_PASSWORD secret or start.bat's password."
         required: false
@@ -31,6 +31,10 @@ jobs:
       ANYDESK_PASSWORD: ${{ secrets.ANYDESK_PASSWORD }}
 
     steps:
+      - name: Record Start Time
+        run: |
+          "JOB_START=$((Get-Date).ToUniversalTime().ToString('o'))" >> $env:GITHUB_ENV
+
       - name: Get Settings Files
         uses: actions/checkout@v4
         with:
@@ -212,8 +216,14 @@ jobs:
         run: |
           # Keep the machine running and restart AnyDesk if it stops.
           # Ends ~15 minutes before the 6-hour limit so cleanup can still run.
-          $minutes = [Math]::Min([int]"${{ github.event.inputs.minutes || '345' }}", 345)
-          $deadline = (Get-Date).AddMinutes($minutes)
+          # Count from the start of the job (GitHub stops it at 360 minutes) and
+          # leave ~10 minutes to save files before that limit
+          $minutes = [Math]::Min([int]"${{ github.event.inputs.minutes || '350' }}", 350)
+          $deadline = [datetime]::Parse($env:JOB_START).ToLocalTime().AddMinutes($minutes)
+          if ("${{ github.event.inputs.minutes }}" -and [int]"${{ github.event.inputs.minutes }}" -lt 60) {
+            $deadline = (Get-Date).AddMinutes([int]"${{ github.event.inputs.minutes }}")
+          }
+          Write-Host "PC will run until $($deadline.ToUniversalTime().ToString('u'))"
 
           # Stop Windows from sleeping, turning off the screen or locking,
           # which can drop the AnyDesk connection
