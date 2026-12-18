@@ -7,10 +7,6 @@ on:
         description: "How many minutes to keep the PC running (max 330)"
         required: false
         default: "330"
-      password:
-        description: "RustDesk + Windows (runneradmin) password. Leave empty to use the ANYDESK_PASSWORD secret or start.bat's password."
-        required: false
-        default: ""
 
 jobs:
   build:
@@ -194,17 +190,19 @@ jobs:
           Start-Sleep -Seconds 10
           Get-Service | Where-Object { $_.Name -like "*RustDesk*" } | Format-Table Name, Status -AutoSize
 
-          # Password: workflow input first, then the ANYDESK_PASSWORD secret
-          $pw = "${{ github.event.inputs.password }}"
-          if (-not $pw) { $pw = $env:ANYDESK_PASSWORD }
+          # Password comes only from the ANYDESK_PASSWORD secret, so it never
+          # appears in the public logs
+          $pw = $env:ANYDESK_PASSWORD
+          if (-not $pw) {
+            Write-Host "::error::Add a repository secret named ANYDESK_PASSWORD (Settings > Secrets and variables > Actions)."
+            exit 1
+          }
           if ($pw) {
             Write-Host "::add-mask::$pw"
             Start-Process $exe -ArgumentList "--password", $pw -Wait
             Write-Host "RustDesk password set."
             net user runneradmin "$pw" | Out-Null
             Write-Host "Windows password for runneradmin set (exit code $LASTEXITCODE)."
-          } else {
-            Write-Host "No password given: RustDesk will show a random one-time password."
           }
 
           # Wait for the RustDesk ID (up to ~3 minutes)

@@ -1,13 +1,11 @@
 # Folders saved at the end of each session and restored on the next machine.
 # Paths are inside C:\Users\runneradmin. Add one per line.
+# WARNING: this repository is public, so anyone signed in to GitHub can
+# download the saved files. Do not keep private files or app logins here.
 Desktop
 Documents
 Downloads
 Pictures
 Videos
 Music
-AppData\Roaming\Telegram Desktop\tdata
-AppData\Roaming\Mozilla\Firefox
 AppData\Roaming\Blender Foundation
-AppData\Local\Google\Chrome\User Data
-AppData\Local\Microsoft\Edge\User Data
