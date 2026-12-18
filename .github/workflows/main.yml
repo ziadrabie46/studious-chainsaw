@@ -25,7 +25,8 @@ jobs:
         shell: pwsh
 
     env:
-      ANYDESK_PASSWORD: ${{ secrets.ANYDESK_PASSWORD }}
+      PC_PASSWORD: ${{ secrets.PC_PASSWORD }}
+      ANYDESK_PASSWORD: ${{ secrets.ANYDESK_PASSWORD }}  # older name, still accepted
 
     steps:
       - name: Record Start Time
@@ -190,11 +191,12 @@ jobs:
           Start-Sleep -Seconds 10
           Get-Service | Where-Object { $_.Name -like "*RustDesk*" } | Format-Table Name, Status -AutoSize
 
-          # Password comes only from the ANYDESK_PASSWORD secret, so it never
+          # Password comes only from the PC_PASSWORD secret, so it never
           # appears in the public logs
-          $pw = $env:ANYDESK_PASSWORD
+          $pw = $env:PC_PASSWORD
+          if (-not $pw) { $pw = $env:ANYDESK_PASSWORD }
           if (-not $pw) {
-            Write-Host "::error::Add a repository secret named ANYDESK_PASSWORD (Settings > Secrets and variables > Actions)."
+            Write-Host "::error::Add a repository secret named PC_PASSWORD (Settings > Secrets and variables > Actions)."
             exit 1
           }
           if ($pw) {
