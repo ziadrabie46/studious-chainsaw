@@ -1,3 +1,4 @@
 # Programs to install on every new machine (Chocolatey package names, one per line).
 # Find names at https://community.chocolatey.org/packages
 blender
+zoom

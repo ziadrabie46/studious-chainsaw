@@ -115,6 +115,24 @@ jobs:
           Write-Host "Restored $n files."
           exit 0
 
+      - name: Enable Sound
+        timeout-minutes: 10
+        run: |
+          # Windows Server has no sound card and the audio service is off,
+          # so apps like Zoom are silent. Turn audio on and add a virtual card.
+          foreach ($svc in "AudioEndpointBuilder", "Audiosrv") {
+            Set-Service -Name $svc -StartupType Automatic
+            Start-Service -Name $svc -ErrorAction SilentlyContinue
+          }
+          choco install vb-cable -y --ignore-checksums --no-progress --limit-output | Select-Object -Last 2
+          Start-Sleep -Seconds 5
+          Restart-Service -Name Audiosrv -Force -ErrorAction SilentlyContinue
+          Get-Service AudioEndpointBuilder, Audiosrv | Format-Table Name, Status -AutoSize | Out-String | Write-Host
+          $dev = Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue | Where-Object Status -eq "OK"
+          $dev | Format-Table FriendlyName, Status -AutoSize | Out-String | Write-Host
+          Write-Host "Audio devices found: $(@($dev).Count)"
+          exit 0
+
       - name: Install TikTok LIVE Studio
         timeout-minutes: 15
         run: |
