@@ -141,6 +141,16 @@ jobs:
           $dev = Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue | Where-Object Status -eq "OK"
           $dev | Format-Table FriendlyName, Status -AutoSize | Out-String | Write-Host
           Write-Host "Audio devices found: $(@($dev).Count)"
+
+          # Make the virtual cable the default speaker so RustDesk can send its sound
+          try {
+            Install-PackageProvider -Name NuGet -Force -Scope AllUsers | Out-Null
+            Install-Module AudioDeviceCmdlets -Force -Scope AllUsers -AllowClobber
+            Import-Module AudioDeviceCmdlets
+            $play = Get-AudioDevice -List | Where-Object { $_.Type -eq "Playback" -and $_.Name -like "*CABLE Input*" } | Select-Object -First 1
+            if ($play) { $play | Set-AudioDevice | Out-Null; Write-Host "Default speaker: $($play.Name)" }
+            Get-AudioDevice -List | Format-Table Type, Default, Name -AutoSize | Out-String | Write-Host
+          } catch { Write-Host "Could not set the default speaker: $($_.Exception.Message)" }
           if (@($dev).Count -eq 0) {
             # Diagnostics: what did the driver install do?
             Get-PnpDevice -Class MEDIA -ErrorAction SilentlyContinue | Format-Table FriendlyName, Status, InstanceId -AutoSize | Out-String -Width 250 | Write-Host
