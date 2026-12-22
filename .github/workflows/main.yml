@@ -143,14 +143,21 @@ jobs:
           Write-Host "Audio devices found: $(@($dev).Count)"
 
           # Make the virtual cable the default speaker so RustDesk can send its sound
+          # (AudioDeviceCmdlets needs Windows PowerShell 5.1)
+          $ps = @'
           try {
-            Install-PackageProvider -Name NuGet -Force -Scope AllUsers | Out-Null
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force | Out-Null
+            Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
             Install-Module AudioDeviceCmdlets -Force -Scope AllUsers -AllowClobber
             Import-Module AudioDeviceCmdlets
             $play = Get-AudioDevice -List | Where-Object { $_.Type -eq "Playback" -and $_.Name -like "*CABLE Input*" } | Select-Object -First 1
             if ($play) { $play | Set-AudioDevice | Out-Null; Write-Host "Default speaker: $($play.Name)" }
             Get-AudioDevice -List | Format-Table Type, Default, Name -AutoSize | Out-String | Write-Host
           } catch { Write-Host "Could not set the default speaker: $($_.Exception.Message)" }
+          '@
+          Set-Content -Path "$env:RUNNER_TEMP\set-speaker.ps1" -Value $ps
+          powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\set-speaker.ps1"
           if (@($dev).Count -eq 0) {
             # Diagnostics: what did the driver install do?
             Get-PnpDevice -Class MEDIA -ErrorAction SilentlyContinue | Format-Table FriendlyName, Status, InstanceId -AutoSize | Out-String -Width 250 | Write-Host
