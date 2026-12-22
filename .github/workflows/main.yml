@@ -131,6 +131,13 @@ jobs:
           $dev = Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue | Where-Object Status -eq "OK"
           $dev | Format-Table FriendlyName, Status -AutoSize | Out-String | Write-Host
           Write-Host "Audio devices found: $(@($dev).Count)"
+          if (@($dev).Count -eq 0) {
+            # Diagnostics: what did the driver install do?
+            Get-PnpDevice -Class MEDIA -ErrorAction SilentlyContinue | Format-Table FriendlyName, Status, InstanceId -AutoSize | Out-String -Width 250 | Write-Host
+            Get-ChildItem "C:\ProgramData\chocolatey\lib\vb-cable" -Recurse -File -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName | Write-Host
+            Select-String -Path "C:\ProgramData\chocolatey\logs\chocolatey.log" -Pattern "vb-cable|VBCABLE|certificate|driver" -ErrorAction SilentlyContinue | Select-Object -Last 25 | ForEach-Object { $_.Line } | Write-Host
+            pnputil /enum-drivers | Select-String -Context 0,6 "vbaudio|vb-audio" | Out-String | Write-Host
+          }
           exit 0
 
       - name: Install TikTok LIVE Studio
