@@ -125,7 +125,17 @@ jobs:
             Start-Service -Name $svc -ErrorAction SilentlyContinue
           }
           choco install vb-cable -y --ignore-checksums --no-progress --limit-output | Select-Object -Last 2
-          Start-Sleep -Seconds 5
+          # Chocolatey only unpacks VB-Cable: trust its publisher, then run its setup silently
+          $tools = "C:\ProgramData\chocolatey\lib\vb-cable\tools"
+          $sig = Get-AuthenticodeSignature "$tools\vbaudio_cable64_win7.sys"
+          if ($sig.SignerCertificate) {
+            $cer = "$env:RUNNER_TEMP\vbaudio.cer"
+            [IO.File]::WriteAllBytes($cer, $sig.SignerCertificate.Export("Cert"))
+            Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+          }
+          $p = Start-Process "$tools\VBCABLE_Setup_x64.exe" -ArgumentList "-i", "-h" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p | Stop-Process -Force; Write-Host "VB-Cable setup timed out." }
+          Start-Sleep -Seconds 10
           Restart-Service -Name Audiosrv -Force -ErrorAction SilentlyContinue
           Get-Service AudioEndpointBuilder, Audiosrv | Format-Table Name, Status -AutoSize | Out-String | Write-Host
           $dev = Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue | Where-Object Status -eq "OK"
