@@ -2,3 +2,4 @@
 # Find names at https://community.chocolatey.org/packages
 blender
 zoom
+steam
