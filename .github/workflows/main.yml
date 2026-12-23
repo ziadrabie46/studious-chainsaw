@@ -115,6 +115,21 @@ jobs:
           Write-Host "Restored $n files."
           exit 0
 
+      - name: Speed Up Windows
+        run: |
+          # Squeeze the most out of the 4 CPUs / 16 GB this free machine has
+          powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c   # High performance
+          foreach ($svc in "WSearch", "SysMain") {
+            Stop-Service -Name $svc -Force -ErrorAction SilentlyContinue
+          }
+          # Plain visuals: no animations or transparency
+          Set-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects" -Name VisualFXSetting -Value 2 -ErrorAction SilentlyContinue
+          Set-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" -Name EnableTransparency -Value 0 -ErrorAction SilentlyContinue
+          $cpu = (Get-CimInstance Win32_Processor | Measure-Object NumberOfLogicalProcessors -Sum).Sum
+          $ram = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB, 1)
+          Write-Host "Machine: $cpu CPUs, $ram GB RAM"
+          exit 0
+
       - name: Enable Sound
         timeout-minutes: 10
         run: |
